@@ -1,0 +1,78 @@
+name: Build Android APK
+
+on:
+push:
+branches: [ main, master ]
+workflow_dispatch:
+
+jobs:
+build:
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Setup Node.js
+    uses: actions/setup-node@v4
+    with:
+      node-version: 20
+
+  - name: Setup Java 17
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: 17
+
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v3
+
+  - name: Prepare web folder (www)
+    run: |
+      mkdir -p www
+      cp index.html www/index.html
+
+  - name: Initialize Capacitor Android project
+    run: |
+      if [ ! -f package.json ]; then
+        npm init -y
+      fi
+      npm install @capacitor/core @capacitor/cli @capacitor/android
+      npx cap init "Fruit Critter Pop" com.gwank.fruitcritterpop --web-dir www
+      npx cap add android
+      npx cap sync android
+
+  - name: Generate & Force Custom App Icon
+    run: |
+      if [ -f icon.png ]; then
+        echo "Found icon.png - generating Android launcher icons..."
+        npm install -g @capacitor/assets || true
+        mkdir -p resources
+        cp icon.png resources/icon.png
+        npx @capacitor/assets generate --android || true
+        # Fallback with ImageMagick to ensure EVERY mipmap ic_launcher is replaced
+        if command -v convert >/dev/null 2>&1; then
+          for spec in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
+            dir="${spec%%:*}"
+            size="${spec##*:}"
+            mkdir -p "android/app/src/main/res/$dir"
+            convert icon.png -resize "${size}x${size}" "android/app/src/main/res/$dir/ic_launcher.png"
+            convert icon.png -resize "${size}x${size}" "android/app/src/main/res/$dir/ic_launcher_round.png"
+            convert icon.png -resize "${size}x${size}" "android/app/src/main/res/$dir/ic_launcher_foreground.png"
+          done
+        fi
+      else
+        echo "No icon.png found, keeping default Capacitor icon."
+      fi
+
+  - name: Build Debug APK
+    working-directory: android
+    run: |
+      chmod +x gradlew
+      ./gradlew assembleDebug
+
+  - name: Upload APK artifact
+    uses: actions/upload-artifact@v4
+    with:
+      name: Fruit-Critter-Pop-APK
+      path: android/app/build/outputs/apk/debug/app-debug.apk
